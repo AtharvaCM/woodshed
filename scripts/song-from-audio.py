@@ -269,7 +269,8 @@ def main():
     names = ('drums', 'bass', 'other', 'vocals')
     if a.force or not all(fresh(stems / f'{n}.wav', src) for n in names):
         print('1/5 stems (demucs-mlx htdemucs_ft)')
-        run([VENV_BIN / 'demucs-mlx', '-n', 'htdemucs_ft', '-o', work / 'stems', src])
+        # -b 1: the auto batch size can trip a Metal command-buffer timeout (kIOGPUCommandBufferCallbackErrorTimeout)
+        run([VENV_BIN / 'demucs-mlx', '-n', 'htdemucs_ft', '-b', '1', '-o', work / 'stems', src])
     else:
         print('1/5 stems: cached')
     drums = stems / 'drums.wav'
