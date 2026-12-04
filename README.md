@@ -68,7 +68,7 @@ Lives in a project-local Python 3.12 venv, kept out of git:
 ```
 brew install ffmpeg uv
 uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python pip demucs-mlx demucs \
+uv pip install --python .venv/bin/python pip demucs-mlx demucs audioread \
   "adtof-pytorch @ git+https://github.com/xavriley/ADTOF-pytorch"
 git clone --depth 1 https://github.com/miraer/drum2midi.git tools/drum2midi
 ( cd tools/drum2midi && ../../.venv/bin/python setup_env.py --no-render )
