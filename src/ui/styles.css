@@ -287,7 +287,8 @@ body.dragover::after { content: 'DROP SONG ZIP TO IMPORT'; position: fixed; inse
 }
 .hud .streak.show { animation: streakPop 1.4s ease-out; }
 @keyframes streakPop { 0% { opacity: 0; transform: translateX(-50%) scale(.5); } 12% { opacity: 1; transform: translateX(-50%) scale(1.1); } 70% { opacity: 1; } 100% { opacity: 0; transform: translateX(-50%) translateY(-30px); } }
-.hud .practice-bar { position: absolute; bottom: 70px; left: 50%; transform: translateX(-50%); pointer-events: auto; display: flex; flex-wrap: wrap; justify-content: center; row-gap: 6px; gap: 10px; align-items: center; width: max-content; max-width: min(1040px, calc(100vw - 440px)); }
+.hud .hud-bottom { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
+.hud .practice-bar { pointer-events: auto; display: flex; flex-wrap: wrap; justify-content: center; row-gap: 6px; gap: 10px; align-items: center; width: max-content; max-width: min(1040px, calc(100vw - 440px)); }
 .hud .practice-bar .rate { font-family: var(--font-mono); font-size: 14px; min-width: 52px; text-align: center; }
 .hud .rec-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--miss); box-shadow: 0 0 12px var(--miss); animation: blink 1s steps(2) infinite; margin-right: 6px; }
 @keyframes blink { 50% { opacity: .2; } }
@@ -387,12 +388,12 @@ body.dragover::after { content: 'DROP SONG ZIP TO IMPORT'; position: fixed; inse
   .song-select > .panel { position: static; }
   .grid-2, .grid-3 { grid-template-columns: 1fr; }
 }
-.hud .timing { position: absolute; bottom: 44px; left: 50%; transform: translateX(-50%); font-family: var(--font-mono); font-size: 12px; color: var(--ink-mute); white-space: nowrap; }
-.hud .key-hint { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); font-size: 11px; color: var(--ink-mute); white-space: nowrap; }
+.hud .timing { font-family: var(--font-mono); font-size: 12px; color: var(--ink-mute); white-space: nowrap; }
+.hud .key-hint { font-size: 11px; color: var(--ink-mute); white-space: nowrap; }
 .hud .key-hint kbd { font-size: 10px; padding: 0 4px; margin: 0 1px; color: var(--ink-dim); }
 .hud .bar-pos { font-family: var(--font-mono); font-size: 12px; letter-spacing: .08em; color: var(--accent-2); margin-bottom: 4px; font-variant-numeric: tabular-nums; }
 /* practice controls: labelled groups on one pill-shaped bar */
-.hud .practice-bar { bottom: 72px; gap: 6px; padding: 6px 8px; border-radius: 14px; background: rgba(8,8,14,.72); border: 1px solid var(--line); backdrop-filter: blur(8px); }
+.hud .practice-bar { gap: 6px; padding: 6px 8px; border-radius: 14px; background: rgba(8,8,14,.72); border: 1px solid var(--line); backdrop-filter: blur(8px); }
 .hud .practice-bar .btn { padding: 6px 10px; font-size: 12px; }
 .pgroup { display: flex; align-items: center; gap: 4px; padding: 0 8px; border-right: 1px solid var(--line); }
 .plabel { font-size: 10px; letter-spacing: .14em; color: var(--ink-mute); font-weight: 700; margin-right: 4px; }
@@ -407,7 +408,8 @@ body.dragover::after { content: 'DROP SONG ZIP TO IMPORT'; position: fixed; inse
 .history .history-spark circle.take { fill: var(--perfect); }
 .hud .quiet-banner { position: absolute; top: 20%; left: 50%; transform: translateX(-50%); font-family: var(--font-display); font-size: 28px; letter-spacing: .12em; color: var(--accent-2); text-shadow: 0 0 24px var(--accent-2); white-space: nowrap; }
 .hud .quiet-banner[hidden] { display: none; }
-.hud .last-pass { position: absolute; bottom: 116px; left: 50%; transform: translateX(-50%); font-family: var(--font-mono); font-size: 13px; color: var(--ink); white-space: nowrap; text-shadow: 0 1px 6px rgba(0,0,0,.8); }
+.hud .last-pass:empty { display: none; }
+.hud .last-pass { font-family: var(--font-mono); font-size: 13px; color: var(--ink); white-space: nowrap; text-shadow: 0 1px 6px rgba(0,0,0,.8); }
 .section-label { font-family: var(--font-mono); font-size: 12px; color: var(--ink); min-width: 48px; text-align: center; }
 .pause-overlay .panel { background: var(--bg-2); }
 .pause-overlay .menu .btn .hint kbd { margin-left: 4px; }
