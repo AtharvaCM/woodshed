@@ -125,11 +125,9 @@ export async function gameScreen(app: App, params?: Record<string, unknown>): Pr
     streakEl,
     h('div', { class: 'song-info' }, barEl, h('div', { class: 't' }, pkg.meta.title), h('div', { class: 'a' }, `${pkg.meta.artist} · ${difficulty.toUpperCase()}`)),
     h('div', { class: 'acc-box' }, accEl, starsEl),
-    practiceBar,
-    timingEl,
-    passEl,
+    // Bottom-centre stack: flows as one column, so a wrapped practice bar pushes the pass line up instead of covering it.
+    h('div', { class: 'hud-bottom' }, passEl, practiceBar, timingEl, keyHint),
     quietEl,
-    keyHint,
     countdownEl,
   );
   const el = h('div', { class: 'screen game' }, canvas, hud, loading);
