@@ -6,7 +6,8 @@ tempo map at `--bpm` is written so bar lines in the editor land on the music. No
 offset are dropped. GM drum notes only; anything else is ignored. Pedal hi-hat (44) is written as closed
 hi-hat (42) unless --keep-pedal-hats: in WOODSHED 44 is the drummer's left foot, and transcribers use it for
 quiet hand hats (drum2midi put 190 in Labon Ko, most filling gaps in the 16th hat run). Two notes that land on
-the same drum at the same instant after folding and snapping are merged (the louder one stays). --sections takes a JSON file of
+the same drum at the same instant after folding and snapping are merged (the louder one stays), and so are two
+cymbals (hats, crash, ride) within 20 ms of each other unless --keep-cymbal-chords: one stroke read twice. --sections takes a JSON file of
 [{ "bar": 1, "name": "Intro" }, …] (bar 1 = chart tick 0) and writes it into song.json.
 
 Toms that land on a kick are dropped unless --keep-kick-toms: transcribers read a kick's resonance as a tom
@@ -51,6 +52,7 @@ ap.add_argument('--fold-open-hats', action='store_true', help='write open hi-hat
 ap.add_argument('--keep-pedal-hats', action='store_true', help='keep pedal hi-hat (44) as a foot part instead of writing it as closed hat (42); only for a transcription you trust to tell the foot from quiet hand hats')
 ap.add_argument('--sections', metavar='JSON', help='file with [{"bar": N, "name": "..."}]: named sections for song.json (bar 1 = chart tick 0)')
 ap.add_argument('--keep-kick-toms', action='store_true', help='keep toms that land on a kick (by default they are dropped as the kick read twice)')
+ap.add_argument('--keep-cymbal-chords', action='store_true', help='keep two cymbals struck at the same instant (by default only the louder stays: one stroke read twice)')
 ap.add_argument('--drums-stem', metavar='WAV', help='drum stem aligned with --audio; lets the audio decide which toms on a kick are real')
 ap.add_argument('--out', required=True)
 a = ap.parse_args()
@@ -106,6 +108,37 @@ def tom_share(y, sr, t):
     tom, sub = spec[(f >= 90) & (f < 250)].sum(), spec[(f >= 40) & (f < 90)].sum()
     return float(tom / (tom + sub + 1e-12))
 
+
+CYMBALS = {42, 46, 49, 51, 52, 53, 55, 57, 59}
+CYMBAL_TOGETHER = 0.02  # s: cymbals this close count as one stroke (unquantized transcriptions jitter)
+CYMBAL_CONTEXT = 2  # beats each side that decide a tie between two cymbals struck together
+
+
+def cymbal_merge(notes):
+    """One cymbal per instant: transcribers read one stroke as two cymbals (Aaoge Tum Kabhi: 393 hat+crash or
+    hat+ride pairs on the same 16th), which leaves a note no single stroke can play. The louder stays; on a tie,
+    the cymbal the surrounding beats use more."""
+    cym = sorted((n for n in notes if n.pitch in CYMBALS), key=lambda n: n.start)
+    groups = []
+    for n in cym:
+        if groups and n.start - groups[-1][0].start <= CYMBAL_TOGETHER:
+            groups[-1].append(n)
+        else:
+            groups.append([n])
+    drop = set()
+    for group in groups:
+        if len(group) < 2:
+            continue
+        t = group[0].start
+        near = [o.pitch for o in cym if o not in group and abs(o.start - t) <= CYMBAL_CONTEXT * beat]
+        keep = max(group, key=lambda n: (n.velocity, near.count(n.pitch)))
+        drop.update(id(n) for n in group if n is not keep)
+    return [n for n in notes if id(n) not in drop], len(drop)
+
+
+cymbals_merged = 0
+if not a.keep_cymbal_chords:
+    drums.notes, cymbals_merged = cymbal_merge(drums.notes)
 
 kick_toms = kept_toms = 0
 if not a.keep_kick_toms:
@@ -181,6 +214,8 @@ with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as z:
         z.write(os.path.join(a.out, f), f)
 print(f"{len(drums.notes)} notes written ({dropped} before offset dropped); folder {a.out}; zip {zip_path}")
 print(f"folded into closed hat (42): {folded[46]} open (46), {folded[44]} pedal (44); same-drum duplicates merged: {len(notes) - dropped - len(written)}")
+if not a.keep_cymbal_chords:
+    print(f"cymbals struck together: {cymbals_merged} dropped (the louder of each pair stays)")
 if not a.keep_kick_toms:
     print(f"toms on a kick: {kick_toms}, dropped {kick_toms - kept_toms}, kept {kept_toms} ({'tom-like in the drum stem' if a.drums_stem else 'inside a tom run'})")
 if a.quantize:
