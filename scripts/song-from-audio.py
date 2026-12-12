@@ -7,7 +7,7 @@ Steps, each cached in the work folder (default audio/work/<id>/) and skipped whe
 
   1. stems       demucs-mlx htdemucs_ft → drums / bass / other / vocals (about 6 min for a 5-minute song on an M4)
   2. mix         bass + other + vocals summed by ffmpeg → the drum-less play-along mix (AAC)
-  3. transcribe  drum2midi (default) or ADTOF on the drum stem → a MIDI of hits in audio seconds
+  3. transcribe  ADTOF and drum2midi on the drum stem, combined (ADTOF places the hits, drum2midi names them) → a MIDI of hits in audio seconds
   4. grid        tempo, first downbeat and the transcriber's lead, measured from the hits and the stem → grid.json
   5. song        scripts/transcription-to-song.py → audio/songs/<id>/ and audio/songs/<id>.zip
 
@@ -241,7 +241,7 @@ def main():
     ap.add_argument('--sections', metavar='JSON', help='[{"bar": N, "name": "..."}] for song.json (bar 1 = first downbeat)')
     ap.add_argument('--bpm', type=float, help='skip the tempo search')
     ap.add_argument('--offset', type=float, help='audio seconds of bar 1; skips the downbeat search')
-    ap.add_argument('--transcriber', choices=('drum2midi', 'adtof'), default='drum2midi', help='drum2midi: hat states, crash vs ride, velocities (default). adtof: 5 classes, flat velocity, faster')
+    ap.add_argument('--transcriber', choices=('both', 'drum2midi', 'adtof'), default='both', help='both (default): ADTOF places the hits, drum2midi names crash vs ride, hat state and tom (scripts/combine-transcriptions.py). drum2midi: hat states, crash vs ride, velocities, but hears a ringing crash again and again. adtof: 5 classes, flat velocity')
     hats = ap.add_mutually_exclusive_group()
     hats.add_argument('--fold-open-hats', action='store_true', help='write every open hat as closed (default: only when over a quarter of the hats came out open)')
     hats.add_argument('--keep-open-hats', action='store_true', help='keep open hats as transcribed')
@@ -290,18 +290,28 @@ def main():
             run(['ffmpeg', '-v', 'error', '-y', '-i', src, '-vn', '-c:a', 'aac', '-b:a', '256k', with_drums])
 
     # 3. transcription
-    midi = work / f'{a.transcriber}.mid'
-    if a.force or not fresh(midi, drums):
-        print(f'3/5 transcription ({a.transcriber})')
-        if a.transcriber == 'drum2midi':
-            script = Path(a.drum2midi) / 'drum2midi.py'
-            if not script.exists():
-                raise SystemExit(f'{script} missing: clone drum2midi into tools/ (README → Audio tooling) or pass --drum2midi')
-            run([sys.executable, script, drums, '-o', midi])
+    def transcribe(name: str) -> Path:
+        out_midi = work / f'{name}.mid'
+        if a.force or not fresh(out_midi, drums):
+            print(f'3/5 transcription ({name})')
+            if name == 'drum2midi':
+                script = Path(a.drum2midi) / 'drum2midi.py'
+                if not script.exists():
+                    raise SystemExit(f'{script} missing: clone drum2midi into tools/ (README → Audio tooling) or pass --drum2midi')
+                run([sys.executable, script, drums, '-o', out_midi])
+            else:
+                run([VENV_BIN / 'adtof', '--audio', drums, '--out', out_midi, '--device', 'cpu'])
         else:
-            run([VENV_BIN / 'adtof', '--audio', drums, '--out', midi, '--device', 'cpu'])
+            print(f'3/5 transcription ({name}): cached')
+        return out_midi
+
+    if a.transcriber == 'both':
+        ad, d2 = transcribe('adtof'), transcribe('drum2midi')
+        midi = work / 'combined.mid'
+        if a.force or not fresh(midi, ad, d2):
+            run([sys.executable, HERE / 'combine-transcriptions.py', '--adtof', ad, '--drum2midi', d2, '-o', midi])
     else:
-        print('3/5 transcription: cached')
+        midi = transcribe(a.transcriber)
 
     # 4. grid
     print('4/5 grid')
@@ -326,7 +336,7 @@ def main():
     cmd = [sys.executable, HERE / 'transcription-to-song.py', '--midi', midi, '--bpm', g['bpm'], '--offset', g['offset'], '--lead', g['lead'],
            '--audio', no_drums, '--audio-with-drums', with_drums, '--drums-stem', drums, '--id', sid, '--title', title,
            '--artist', a.artist or tg.get('artist') or 'Unknown Artist',
-           '--charter', f"woodshed pipeline ({a.transcriber}{f', {a.quantize}th-quantized' if a.quantize else ''})", '--out', out]
+           '--charter', f"woodshed pipeline ({'adtof + drum2midi' if a.transcriber == 'both' else a.transcriber}{f', {a.quantize}th-quantized' if a.quantize else ''})", '--out', out]
     if a.quantize:
         cmd += ['--quantize', a.quantize]
     if fold:

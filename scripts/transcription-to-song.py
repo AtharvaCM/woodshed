@@ -16,6 +16,10 @@ Toms that land on a kick are dropped unless --keep-kick-toms: transcribers read 
 90–250 Hz against 40–90 Hz, read from 30 to 130 ms after the hit (past the beater's click, which is broadband),
 is at least TOM_SHARE stays (no lone kick in Labon Ko reached 0.48; real fill toms sit around 0.92). Without it, a tom on a kick stays only inside a run of toms (another tom within two 16ths).
 
+With --drums-stem, a crash also has to show an attack of its own (the stem's 7–14 kHz band jumping CRASH_ATTACK
+times over the 100 ms before it) unless --keep-ringing-crashes: transcribers hear a ringing crash again on later
+8ths and 16ths (drum2midi put 431 crashes in Aaoge Tum Kabhi, most of them that).
+
 --lead adds a constant to every note before anything else: transcribers stamp a hit a few ms before its audible
 attack (drum2midi/ADTOF on Labon Ko: hats and snare 4–5 ms). scripts/song-from-audio.py measures it from the stem.
 
@@ -53,6 +57,8 @@ ap.add_argument('--keep-pedal-hats', action='store_true', help='keep pedal hi-ha
 ap.add_argument('--sections', metavar='JSON', help='file with [{"bar": N, "name": "..."}]: named sections for song.json (bar 1 = chart tick 0)')
 ap.add_argument('--keep-kick-toms', action='store_true', help='keep toms that land on a kick (by default they are dropped as the kick read twice)')
 ap.add_argument('--keep-cymbal-chords', action='store_true', help='keep two cymbals struck at the same instant (by default only the louder stays: one stroke read twice)')
+ap.add_argument('--keep-ringing-crashes', action='store_true', help='keep crashes with no attack of their own in --drums-stem (by default they are dropped as a ringing crash heard again)')
+ap.add_argument('--keep-cymbal-switches', action='store_true', help='keep every cymbal as transcribed (by default one cymbal keeps time in a bar and stray hits follow it)')
 ap.add_argument('--drums-stem', metavar='WAV', help='drum stem aligned with --audio; lets the audio decide which toms on a kick are real')
 ap.add_argument('--out', required=True)
 a = ap.parse_args()
@@ -91,6 +97,7 @@ for n in notes:
         written[key].velocity = max(written[key].velocity, vel)
         continue
     written[key] = pretty_midi.Note(velocity=vel, pitch=pitch, start=t, end=t + beat / 8)
+    written[key].heard = n.start  # audio seconds before snapping, where the stem has the hit
     drums.notes.append(written[key])
 TOMS, KICKS = {41, 43, 45, 47, 48, 50}, {35, 36}
 TOM_SHARE = 0.6
@@ -108,6 +115,41 @@ def tom_share(y, sr, t):
     tom, sub = spec[(f >= 90) & (f < 250)].sum(), spec[(f >= 40) & (f < 90)].sum()
     return float(tom / (tom + sub + 1e-12))
 
+
+stem = None
+if a.drums_stem and not (a.keep_kick_toms and a.keep_ringing_crashes):
+    import librosa
+    stem = librosa.load(a.drums_stem, sr=44100, mono=True)
+
+CRASHES = {49, 52, 55, 57}
+CRASH_ATTACK = 2.5
+
+
+def cymbal_attack(y, sr, t):
+    """How much the 7–14 kHz band of the drum stem jumps at t: its envelope's peak from 15 ms before to 40 ms after,
+    against its median from 120 to 30 ms before (the attack can start a little ahead of the transcriber's stamp)."""
+    import numpy as np, scipy.signal as ss
+    a, z = int((t - 0.12) * sr), int((t + 0.04) * sr)
+    if a < 0 or z > len(y):
+        return float('inf')
+    band = ss.sosfiltfilt(ss.butter(4, [7000, 14000], btype='band', fs=sr, output='sos'), y[a:z])
+    env = np.sqrt(ss.sosfiltfilt(ss.butter(2, 100, fs=sr, output='sos'), band ** 2).clip(0))
+    k = lambda dt: int((dt + 0.12) * sr)
+    return float(env[k(-0.015):].max() / (np.median(env[: k(-0.03)]) + 1e-9))
+
+
+def ringing_crashes(notes):
+    """Crashes with no attack of their own: the transcriber hearing a crash that is still ringing. In Aaoge Tum Kabhi
+    90 % of crashes on the beat jumped at least 2.6x in the stem's 7–14 kHz band, crashes on 16ths a median 1.4x;
+    many sat on a hat stroke, so keeping them also turned real hats into crashes when stacked cymbals merged."""
+    return {id(n) for n in notes if n.pitch in CRASHES and cymbal_attack(stem[0], stem[1], n.heard) < CRASH_ATTACK}
+
+
+crashes_ringing = 0
+if stem and not a.keep_ringing_crashes:
+    gone = ringing_crashes(drums.notes)
+    drums.notes = [n for n in drums.notes if id(n) not in gone]
+    crashes_ringing = len(gone)
 
 CYMBALS = {42, 46, 49, 51, 52, 53, 55, 57, 59}
 CYMBAL_TOGETHER = 0.02  # s: cymbals this close count as one stroke (unquantized transcriptions jitter)
@@ -140,12 +182,90 @@ cymbals_merged = 0
 if not a.keep_cymbal_chords:
     drums.notes, cymbals_merged = cymbal_merge(drums.notes)
 
+TIME_FAMILY = {42: 'hat', 46: 'hat', 51: 'ride', 59: 'ride', 53: 'ride', 49: 'crash', 52: 'crash', 55: 'crash', 57: 'crash'}
+TIME_PITCH = {'hat': 42, 'ride': 51, 'crash': 49}
+CRASH_ACCENT = 4.0  # cymbal_attack of a crash that stays a crash whatever keeps time around it
+
+
+def one_timekeeper(notes):
+    """One cymbal keeps time in a bar: transcribers name the same stroke hat, ride or crash from one hit to the next
+    (Aaoge Tum Kabhi: 60 of 108 drum bars swapped between two cymbals), which no drummer plays and makes a part hard
+    to read and play. The family most of the bar's cymbal hits belong to takes the rest; a tie goes to the bar
+    before's, then ride, hat, crash. Crashes that land with a real accent (cymbal_attack ≥ CRASH_ACCENT with
+    --drums-stem, else on a beat) stay crashes."""
+    bar_len = 4 * beat
+    bars = {}
+    for n in notes:
+        if n.pitch in TIME_FAMILY:
+            bars.setdefault(int(n.start // bar_len + 1e-6), []).append(n)
+    def accent(n):
+        if TIME_FAMILY[n.pitch] != 'crash':
+            return False
+        if getattr(n, 'swell', False):
+            return True
+        if stem:
+            return cymbal_attack(stem[0], stem[1], n.heard) >= CRASH_ACCENT
+        return abs(n.start / beat - round(n.start / beat)) < 0.05
+    changed, prev = 0, None
+    for b in sorted(bars):
+        keep = [n for n in bars[b] if not accent(n)]
+        if not keep:
+            continue
+        count = {}
+        for n in keep:
+            count[TIME_FAMILY[n.pitch]] = count.get(TIME_FAMILY[n.pitch], 0) + 1
+        top = max(count.values())
+        tied = [f for f in count if count[f] == top]
+        fam = prev if prev in tied else next(f for f in ('ride', 'hat', 'crash') if f in tied)
+        for n in keep:
+            if TIME_FAMILY[n.pitch] != fam:
+                n.pitch = TIME_PITCH[fam]
+                changed += 1
+        prev = fam
+    return changed
+
+
+CRASH_SWELL = 5.0  # cymbal wash after a hit against before it, past which the hit was a crash whatever it was named
+
+
+def cymbal_swell(y, sr, t):
+    """How much the stem's 3.5–8 kHz wash rises after t: median level 150–700 ms after against 700–50 ms before."""
+    import numpy as np, scipy.signal as ss
+    a, z = int((t - 0.7) * sr), int((t + 0.7) * sr)
+    if a < 0 or z > len(y):
+        return 0.0
+    band = ss.sosfiltfilt(ss.butter(4, [3500, 8000], btype='band', fs=sr, output='sos'), y[a:z])
+    env = np.sqrt(ss.sosfiltfilt(ss.butter(2, 20, fs=sr, output='sos'), band ** 2).clip(0))
+    k = lambda dt: int((dt + 0.7) * sr)
+    return float(np.median(env[k(0.15):]) / (np.median(env[: k(-0.05)]) + 1e-9))
+
+
+def swelling_crashes(notes):
+    """Hats and rides that set off a crash's wash: in Aaoge Tum Kabhi both transcribers called the crash accents
+    around beat 4 of bars 12, 16, 18, 34 and 38 hi-hat, though the wash rose 7–11x after them and its tone matched
+    the song's crashes (centre 5.7–6.8 kHz) rather than its closed hat (9 kHz). The first hit of a swell becomes a
+    crash; hits on the same swell after it keep their name."""
+    changed, last = 0, -1.0
+    for n in sorted(notes, key=lambda n: n.start):
+        if TIME_FAMILY.get(n.pitch) not in ('hat', 'ride') or n.start - last < 0.35:
+            continue
+        if cymbal_swell(stem[0], stem[1], n.heard) >= CRASH_SWELL:
+            n.pitch, n.swell = 49, True
+            changed += 1
+            last = n.start
+    return changed
+
+
+crashes_swelling = 0
+if stem and not a.keep_cymbal_switches:
+    crashes_swelling = swelling_crashes(drums.notes)
+
+cymbals_relabelled = 0
+if not a.keep_cymbal_switches:
+    cymbals_relabelled = one_timekeeper(drums.notes)
+
 kick_toms = kept_toms = 0
 if not a.keep_kick_toms:
-    stem = None
-    if a.drums_stem:
-        import librosa
-        stem = librosa.load(a.drums_stem, sr=22050, mono=True)
     kicks = [n.start for n in drums.notes if n.pitch in KICKS]
     toms = [n for n in drums.notes if n.pitch in TOMS]
     on_kick = lambda n: any(abs(k - n.start) <= 0.03 for k in kicks)
@@ -214,8 +334,12 @@ with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as z:
         z.write(os.path.join(a.out, f), f)
 print(f"{len(drums.notes)} notes written ({dropped} before offset dropped); folder {a.out}; zip {zip_path}")
 print(f"folded into closed hat (42): {folded[46]} open (46), {folded[44]} pedal (44); same-drum duplicates merged: {len(notes) - dropped - len(written)}")
+if stem and not a.keep_ringing_crashes:
+    print(f"crashes with no attack in the drum stem (a crash still ringing): {crashes_ringing} dropped")
 if not a.keep_cymbal_chords:
     print(f"cymbals struck together: {cymbals_merged} dropped (the louder of each pair stays)")
+if not a.keep_cymbal_switches:
+    print(f"cymbals moved onto the bar's timekeeping cymbal: {cymbals_relabelled}; hats and rides that set off a crash's wash, now crashes: {crashes_swelling}")
 if not a.keep_kick_toms:
     print(f"toms on a kick: {kick_toms}, dropped {kick_toms - kept_toms}, kept {kept_toms} ({'tom-like in the drum stem' if a.drums_stem else 'inside a tom run'})")
 if a.quantize:
